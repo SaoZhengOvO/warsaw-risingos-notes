@@ -112,6 +112,13 @@ python3 tools/bootimg_info.py boot.img
 
 ---
 
+## 推送到 GitHub
+
+仓库已在本地提交好，但**推送需要你自己的 GitHub 凭据**（我这边没有任何 token / SSH key）。
+四种推送方式和检查清单见 [`PUSH.md`](PUSH.md)。
+
+---
+
 ## 免责
 
 这是一台真实设备上的实验记录，不是通用刷机教程。相同步骤在别的机器 / 别的底包上
