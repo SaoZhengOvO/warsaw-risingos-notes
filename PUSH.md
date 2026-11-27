@@ -1,101 +1,51 @@
-# 怎么把这个仓库推到 GitHub
+# 仓库发布状态
 
-这个仓库已经在本地 `git init` 并提交好了（1 个 commit，14 个文件）。
-**还差一步：推送到 GitHub 需要你的凭据**——我这边没有任何 GitHub 凭证：
+**已发布**：<https://github.com/SaoZhengOvO/warsaw-risingos-notes>（public，master 分支）
 
-- 无 `gh` CLI（`dnf install gh` 可装，`gh.x86_64 2.104.0-1.fc45`）
-- 无 `~/.config/gh/hosts.yml`
-- 无 `~/.git-credentials` / `~/.netrc`
-- 无 SSH key（`~/.ssh/` 只有 `known_hosts`）
-- 无 `GITHUB_TOKEN` / `GH_TOKEN` 环境变量
-- `api.github.com` 匿名访问被限流（`403 API rate limit exceeded`）
-
-匿名可以 `git ls-remote` 公开仓库，但**不能创建仓库、不能 push**。
-
----
-
-## 方案 A：你有 Personal Access Token（最快）
-
-在 <https://github.com/settings/tokens> 建一个 classic token，勾 `repo` 权限，然后：
+## 本地开发与更新
 
 ```bash
-cd /path/to/warsaw-notes
+git clone https://github.com/SaoZhengOvO/warsaw-risingos-notes.git
+cd warsaw-risingos-notes
 
-# 1. 建仓库（用 API，不用 gh）
-curl -sS -X POST https://api.github.com/user/repos \
-  -H "Authorization: Bearer $GITHUB_TOKEN" \
-  -H "Accept: application/vnd.github+json" \
-  -d '{"name":"warsaw-risingos-notes","description":"Redmi K100 / K90 Ultra (warsaw) RisingOS 适配实录","private":false}'
-
-# 2. 推送
-git remote add origin https://github.com/<你的用户名>/warsaw-risingos-notes.git
-git push -u origin master
+# 改完文档/脚本后
+git add -A
+git commit -m "docs: ..."
+git push
 ```
 
-token 不要写进 URL 后提交到任何文件里。
+## NAS 上的镜像都在
 
----
+这个仓库**不放镜像**（GB 级，且不适合用 git 分发）。镜像与构建产物在 NAS：
 
-## 方案 B：用 `gh` CLI（交互式登录）
+```
+//192.168.2.191/Document/deepseekharness-workspace/warsaw-risingos-build/
+  dist/RisingOS-9-261126-CORE-COMMUNITY-warsaw-public-test-key-UNTESTED/   ← 9 件套
+  warsaw-v5-update-3imgs.zip                                               ← 三镜像热更包
+  warsaw-notes/warsaw-notes-flat.tar.gz                                    ← 本文档的扁平快照
+```
+
+路径与校验和见 [`docs/artifacts.md`](docs/artifacts.md)。
+
+## 提交前的自检
 
 ```bash
-sudo dnf install -y gh
-gh auth login          # 跟着提示走，选 HTTPS + browser/device code
-gh repo create warsaw-risingos-notes --public --source=. --push
+# 1. 不该提交的东西（镜像、密钥）
+git ls-files | grep -E '\.(img|zip|tgz|pem|pk8)$' \
+  && echo "!! 有不该提交的文件" || echo "OK：无镜像/密钥"
+
+# 2. 三个工具都能跑
+python3 tools/avb_inspect.py --help >/dev/null && echo "avb_inspect OK"
+python3 tools/avb_selfcheck.py --help >/dev/null && echo "avb_selfcheck OK"
+python3 tools/bootimg_info.py --help >/dev/null && echo "bootimg_info OK"
+
+# 3. 对真镜像跑一遍（如果手边有）
+python3 tools/avb_inspect.py vbmeta.img vbmeta_system.img
+python3 tools/avb_selfcheck.py --vbmeta vbmeta.img \
+    --vbmeta-system vbmeta_system.img --images ./warsaw_images
 ```
 
----
+## 推送使用的认证方式
 
-## 方案 C：SSH key
-
-```bash
-ssh-keygen -t ed25519 -C "warsaw-notes"
-cat ~/.ssh/id_ed25519.pub
-# 把这行贴到 https://github.com/settings/keys
-ssh -T git@github.com          # 验证
-
-# 在 GitHub 网页上手动建好空仓库后：
-git remote add origin git@github.com:<你的用户名>/warsaw-risingos-notes.git
-git push -u origin master
-```
-
----
-
-## 方案 D：不推 GitHub，先让 NAS agent 用
-
-已经做好了——仓库打了个 tar 放到 NAS：
-
-```
-//192.168.2.191/Document/deepseekharness-workspace/warsaw-risingos-build/warsaw-notes/warsaw-notes-repo.tar.gz
-```
-
-NAS 上的 agent 解包即可：
-
-```bash
-cd /vol1/1000/Document/deepseekharness-workspace/warsaw-risingos-build/warsaw-notes
-tar xzf warsaw-notes-repo.tar.gz
-# 得到 warsaw-repo/ 目录，直接读 docs/ 与 tools/
-```
-
-另外 workspace 里也留了一份可用的：
-`/home/saozhengovo/文档/deepseek-harness/default-workspace/warsaw-notes/`
-
----
-
-## 推送前的检查
-
-```bash
-cd /path/to/warsaw-notes
-git log --oneline                 # 应该看到 1 个 commit
-git status                        # 应该 clean
-cat .gitignore                    # 确认 *.img / *.pem 都被忽略
-python3 tools/avb_inspect.py --help
-python3 tools/avb_selfcheck.py --help
-python3 tools/bootimg_info.py --help
-```
-
-确认仓库里没有镜像和密钥：
-
-```bash
-git ls-files | grep -E '\.(img|zip|tgz|pem|pk8)$' && echo "!! 有不该提交的文件" || echo "OK：无镜像/密钥"
-```
+设备码登录（`gh auth login --web`），token 存在系统 keyring 里。
+**没有把任何 token 或密码写进仓库文件**。

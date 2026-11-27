@@ -112,10 +112,11 @@ python3 tools/bootimg_info.py boot.img
 
 ---
 
-## 推送到 GitHub
+## 仓库地址
 
-仓库已在本地提交好，但**推送需要你自己的 GitHub 凭据**（我这边没有任何 token / SSH key）。
-四种推送方式和检查清单见 [`PUSH.md`](PUSH.md)。
+<https://github.com/SaoZhengOvO/warsaw-risingos-notes>
+
+更新与自检流程见 [`PUSH.md`](PUSH.md)。
 
 ---
 
