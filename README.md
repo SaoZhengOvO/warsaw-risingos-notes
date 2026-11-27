@@ -51,9 +51,11 @@ sys.boot_completed       1
 - [x] D2 AI 超分（LDSR）
 - [x] 息屏双击亮屏（dt2w）
 - [x] 顶层 `vbmeta` 34 描述符 / `vbmeta_system` flags 0 / libavb 1.0，链式签名自洽（`avb_inspect` + `avb_selfcheck` 全过）
-- [x] D2 控制 App 在 v3 起已修复回调注册（见下「修复溯源」）
+- [x] D2 游戏专属 GEX 超分下发 `GEX(0x1)` `GEXMode(0x2)`
+- [x] D2 游戏 HDR 下发 `SDR2HDR(0x1)` `SDR2HDRMode(0x1)`
+- [x] `FrameMaster` 面板显示 `UP (回调已接管)`，`registerCallback failed` 计数为 0
 
-**关于 v1/v2 时期的三个缺陷——已在 v3 修复，v5 已包含，待实机复测寄存器确认：**
+**v1/v2 时期的三个缺陷 —— v3 已修，v5 真机实测确认生效：**
 
 | 缺陷（v1/v2 现象） | 根因 | 修复版本 |
 |---|---|---|
@@ -63,13 +65,17 @@ sys.boot_completed       1
 
 二进制证据（本仓库静态验证）：v3/v4/v5 三代 `libwarsaw_d2_jni.so` 的 sha256 完全相同（`0d11bc29…`），且都含 `AIBinder_associateClass`、`AIBinder_Class_define`、`registerCallback failed: %d`；`d2ctl` 从 v3（`621810b2…`）起也含 `AIBinder_associateClass`，并用 `InvokeID:36, Category:0,…` 而非早期猜测的 `InvokeID:49/48/53`；三代 `classes.dex` 都含 `Category:1,MEMC:0,LDSR:0,GEX:1,GEXMode:` 与 `LightPlus:1,LightPlusMode:1,SDR2HDR:1,SDR2HDRMode:1`。
 
-> ⚠️ 上面三条**不是当前缺陷**。README 早前把它们列成待办，是拿 v1/v2 时期的 logcat 证据误判。要确认 v5 真的下发成功，仍需在 v5 上复测 `handleSetParameters(397)` 里是否出现 `GEX(0x1)` / `SDR2HDR(0x1)`、以及 `registerCallback` 是否不再报 `-38`。
+> ⚠️ 上面三条**不是当前缺陷**。早前把它们列成待办，是拿 v1/v2 时期的 logcat 证据误判。
+> v5 真机复测（2026-11-26）已确认全部生效，实测方法与原始 log 见 [`docs/d2-engine.md`](docs/d2-engine.md)。
 
 其余待办：
 
-- [ ] v5 实机复测：GEX / SDR2HDR 是否真的下发 `0x1`，`FrameMaster` 面板是否显示「回调已接管」
 - [ ] SIM 卡 / RIL / VoLTE 未实测
 - [ ] FOD（屏下指纹）、快充未实测
+- [ ] **待查**：在控制台这个静态界面上开 GEX/HDR 会出现花屏（关掉总开关即恢复）。
+      机制未验证过，现有描述只是推测，见 [`docs/d2-engine.md`](docs/d2-engine.md)
+- [ ] 已知显示偏差：`TouchFeature: UP (双击亮屏=关)` 但双击实际可用 —— 面板状态不可信，
+      原因与实测见 [`docs/d2-engine.md`](docs/d2-engine.md)
 
 ---
 

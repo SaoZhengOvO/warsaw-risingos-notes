@@ -104,14 +104,51 @@ adb logcat -d -b all | grep -E 'handleSetParameters\(397\)|MEMCFrameRatio = ' | 
 | 视频插帧 30→120 | `MEMC(0x1)` | 4 | ✅ |
 | 视频插帧 24→60 | `MEMC(0x1)` | 2 | ✅ |
 | 通用 AI 超分 (LDSR) | `handleSetLightPlus(663)` 里 `LDSR(0x2)` | 0 | ✅ |
-| 游戏专属 GEX 超分 | `GEX(0x0)` `GEXMode(0x0)` ← **v1/v2 未下发** | 0 | ⚠️→ v3 已修，待复测 |
-| 叠加游戏 HDR | `SDR2HDR(0x0)` `SDR2HDRMode(0x0)` ← **v1/v2 未下发** | - | ⚠️→ v3 已修，待复测 |
+| 游戏专属 GEX 超分 | **v5**：`Category(0x1)` `GEX(0x1)` `GEXMode(0x2)` | 0 | ✅（v5 实测） |
+| 叠加游戏 HDR | **v5**：`Category(0x1)` `SDR2HDR(0x1)` `SDR2HDRMode(0x1)` | - | ✅（v5 实测） |
 
-> ⚠️ **上表 GEX 与 SDR2HDR 两行是 v1/v2 版本的观测值**，不是 v5 的现状。
-> 根因与修复见下一节「GEX / SDR2HDR 为什么不下发」。v3 起已改为正确参数下发，
-> v5 已包含修复，但尚未在 v5 上复测过寄存器，所以标「待复测」。
+> 上面 GEX 与 SDR2HDR 两行是 **v5 真机实测值**（2026-11-26，`9-261126-1053-CORE-COMMUNITY-warsaw`）。
+> v1/v2 时期这两项观测到的都是 `0x0`，根因与修复见下一节。
 
-`GEXSize: 0x00000000` / `GEXOption: 0x00000000` 是 v1/v2 时期的伴生现象，与当时的「GEX 未下发」一致。
+`showUsecaseInfo` 也随之从 v2 时期的 `GEXSize: 0x0` / `GEXOption: 0x0`
+变成 v5 的 `GEXSize: 0x05000AD4` / `GEXOption: 0x00C01191`，
+并出现 `vis_ops_setSceneMode(768)F/W support GEX table extension.` —— GEX 表扩展真正加载了。
+
+### v5 复测方法（可复现）
+
+```bash
+# 1. 唤醒 + 解锁 + 拉起控制台
+adb shell input keyevent KEYCODE_WAKEUP
+adb shell input swipe 640 2200 640 800 200
+adb shell am start -n com.xiaomi.warsaw.d2control/.D2ControlActivity
+
+# 2. 取当前坐标（v5 是 MD3 界面，坐标与 v1/v2 完全不同）
+adb shell uiautomator dump /sdcard/u.xml && adb pull /sdcard/u.xml
+
+# 3. 清日志 → 点某个引擎 → 抓参数
+adb logcat -b all -c
+adb shell input tap <x> <y>
+adb logcat -d -b all | grep 'handleSetParameters(397)' | grep -v adbd | tail -1
+```
+
+实测要点：
+
+- **总开关是前提**：顶部「启用独显增强」`Switch` 关着时，下面所有引擎开关都是灰的，
+  点了也不会下发任何参数（芯片一路 `Category(0x0)`）。
+- **HDR 可独立开启**：不需要先开 MEMC 或超分，`SDR2HDR(0x1)` 单独下发即可。
+- **GEX 模型会影响 `GEXMode`**：选「绝区零」时下发 `GEXMode(0x2)`，选「原神」时 `GEXMode(0x1)`，
+  与 `D2Preset.GEX_SCENES` 里 `id` 字段一一对应。
+- **`MEMCFrameRatio` 只反映 MEMC**：开 GEX/HDR 而没开插帧时，它仍然是 `0`，
+  这是正常的，**不要**据此判断 GEX 没生效。判断 GEX 要看 `handleSetParameters(397)` 里的 `GEX(0x1)`。
+
+### 一个待查现象：静态界面上开 GEX/HDR 会出现显示异常
+
+在控制台这个**静态界面**上开 GEX 超分（叠着 HDR）时，屏幕出现了花屏；
+关掉总开关后立刻恢复。当时的静帧下 GEX 拿不到有效输入是**推测**，尚未验证：
+既没有对照实验，也没有读 HAL 侧的分辨率/用例日志。写在这里当线索，不要当结论。
+
+已知的确定部分：关掉总开关后 `Category / GEX / GEXMode / SDR2HDR / MEMC` 全部回 `0x0`、
+`MEMCFrameRatio = 0`、`renderFrameRate` 保持 165、画面恢复正常。
 
 ## GEX / SDR2HDR 为什么不下发（v1/v2 根因，v3 已修）
 
@@ -287,25 +324,44 @@ com.android.settings.action.IA_SETTINGS
    adb shell settings put system screen_off_timeout 30000
    ```
 
-## 想要「回调已接管」怎么办（v3 已完成）
+## 「回调已接管」— v5 已实测通过
 
 做法是在注册 callback 前对 Binder 对象做
 `AIBinder_associateClass(binder, <IFrameMasterCallback.Stub.TransactionCode>)`。
 
-**v3 已实现**，v5 已包含。验证方式（静态）：
+**静态验证**：
 
 ```bash
 unzip -o -q WarsawD2Control.apk lib/arm64-v8a/libwarsaw_d2_jni.so -d /tmp/x
 strings -a /tmp/x/lib/arm64-v8a/libwarsaw_d2_jni.so | grep AIBinder_associateClass
 ```
 
-动态复测（v5 上）：
+**v5 真机实测（2026-11-26）**——诊断弹窗原文：
+
+```
+独显芯片      : nt72336
+FrameMaster   : UP (回调已接管)      ← 不再是「等待回调」
+VisdisplayV2  : UP
+TouchFeature  : UP (双击亮屏=关)
+锁定刷新率    : 未锁定
+SceneMode     : 0x00000000
+MEMC 倍率     : 0x
+面板实时刷新  : 165 Hz
+```
+
+logcat 侧同时满足：
 
 ```bash
-adb logcat -b all -c
-# 打开 D2 控制台
-adb logcat -d -b all | grep -E 'WarsawD2JNI|registerCallback|等待回调|回调已接管'
-# 期望：没有 registerCallback failed: -38
+adb logcat -d -b all | grep -c 'registerCallback failed'      # → 0
+adb logcat -d -b all | grep -c 'WarsawD2JNI: FrameMaster callback'   # → 16 条实时回调
+```
+
+回调确实在跑，样例：
+
+```
+WarsawD2JNI: FrameMaster callback: caseId=0  status=1 value=60
+WarsawD2JNI: FrameMaster callback: caseId=10 status=1 value=3
+WarsawD2JNI: FrameMaster callback: caseId=10 status=0 value=2
 ```
 
 ---
@@ -322,9 +378,23 @@ adb logcat -d -b all | grep -E 'WarsawD2JNI|registerCallback|等待回调|回调
 | 驱动侧 | `goodix_core.ko` 上报 `KEY_WAKEUP=143` |
 | SELinux | `system_app` 域原厂策略已放行，无需额外规则 |
 
-**一个显示偏差陷阱**：`getModeCurValue` 读回的是驱动缓存里的初值，
-可能出现「设置返回成功、实测双击能亮，但诊断面板显示关」的情况 —— 属纯显示问题，
-以实际双击行为为准。
+### ⚠️ 已知的显示偏差：面板写「关」，功能其实是开的
+
+**真机实测确认（2026-11-27）**：打开「熄屏双击亮屏」之后，
+D2 控制台的诊断弹窗里 `TouchFeature` 那行**仍然显示「双击亮屏=关」**，
+但实际熄屏双击**能正常点亮**。
+
+即：诊断面板的这行状态**不可信**，判据只能是自己双击试一下。
+
+原因：`getDoubleTap()` 走 `getModeCurValue(0, 14)`（`tx=1`），
+读到的是驱动侧缓存的初值，而不是 `setModeValue(0, 14, 1)`（`tx=9`）写入后的当前值。
+`setModeValue` 本身返回成功且有 logcat 记录：
+
+```
+I WarsawD2JNI: setModeValue(touch=0, mode=14, val=1) -> true
+```
+
+属于纯显示问题，不影响功能。**别因为面板写「关」就以为没开。**
 
 App 侧实现（`TouchFeatureClient`，v5 dex 反编译）：
 
