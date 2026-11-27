@@ -104,12 +104,49 @@ adb logcat -d -b all | grep -E 'handleSetParameters\(397\)|MEMCFrameRatio = ' | 
 | 视频插帧 30→120 | `MEMC(0x1)` | 4 | ✅ |
 | 视频插帧 24→60 | `MEMC(0x1)` | 2 | ✅ |
 | 通用 AI 超分 (LDSR) | `handleSetLightPlus(663)` 里 `LDSR(0x2)` | 0 | ✅ |
-| 游戏专属 GEX 超分 | `GEX(0x0)` `GEXMode(0x0)` ← **未下发** | 0 | ⚠️ App 缺陷 |
-| 叠加游戏 HDR | `SDR2HDR(0x0)` `SDR2HDRMode(0x0)` ← **未下发** | - | ⚠️ App 缺陷 |
+| 游戏专属 GEX 超分 | `GEX(0x0)` `GEXMode(0x0)` ← **v1/v2 未下发** | 0 | ⚠️→ v3 已修，待复测 |
+| 叠加游戏 HDR | `SDR2HDR(0x0)` `SDR2HDRMode(0x0)` ← **v1/v2 未下发** | - | ⚠️→ v3 已修，待复测 |
 
-`GEXSize: 0x00000000` / `GEXOption: 0x00000000` 与「GEX 未下发」一致。
+> ⚠️ **上表 GEX 与 SDR2HDR 两行是 v1/v2 版本的观测值**，不是 v5 的现状。
+> 根因与修复见下一节「GEX / SDR2HDR 为什么不下发」。v3 起已改为正确参数下发，
+> v5 已包含修复，但尚未在 v5 上复测过寄存器，所以标「待复测」。
 
-## 关键坑 3：`FrameMaster` 显示「等待回调」
+`GEXSize: 0x00000000` / `GEXOption: 0x00000000` 是 v1/v2 时期的伴生现象，与当时的「GEX 未下发」一致。
+
+## GEX / SDR2HDR 为什么不下发（v1/v2 根因，v3 已修）
+
+**GEX 游戏超分**：反汇编 `odm/bin/hw/vendor.novatek.hardware.visdisplaysrv-service_v2`
+的 `handleSetParameters`（`InvokeID:36`）确认，HAL 认的键是：
+
+```
+Category:1,MEMC:0,LDSR:0,GEX:1,GEXMode:<1..10>
+```
+
+HAL 内部按 `GEXMode << 25` 映射成 `ASICScene.xml` 里的 `0x02000000..0x14000000`。
+v1/v2 传的是 `SceneID:` —— 这个键 HAL 根本不看，所以 GEX 永远是 `0x0`。
+
+**游戏 HDR（SDR2HDR）**：纯 AOSP 下没有 HyperOS 的 DisplayFeature 服务去推
+`notifyNitsBrightnessArray`，`libframemaster.so` 内部有个 `gamehdr not ready`
+门控会把 `IFrameMaster` 这条路径直接拦掉。v3 改为**直走 `IVisdisplaysrv` 双路下发**：
+
+```
+InvokeID:36   Category:1,SDR2HDR:1,SDR2HDRMode:1,LightPlus:1,LightPlusMode:1
+InvokeID:45   setLightPlus（同上串）
+```
+
+并且支持不依赖 MEMC / SR 单独开启 HDR。
+
+**核对方法**（v5 上复测时用）：
+
+```bash
+adb logcat -b all -c
+# 在 App 里选 GEX 超分 / 打开游戏 HDR
+adb logcat -d -b all | grep -E 'handleSetParameters\(397\)' | grep -v adbd
+# 期望看到 GEX (0x1)、GEXMode (0xN)（N 对应所选游戏 1..10）
+# 期望看到 SDR2HDR (0x1)、SDR2HDRMode (0x1)
+```
+
+## 关键坑 3：`FrameMaster` 显示「等待回调」（v1/v2 现象，v3 已修）
 
 ```
 E arsaw.d2control: AIBinder_prepareTransaction: Class must be defined
@@ -117,10 +154,25 @@ E arsaw.d2control: AIBinder_prepareTransaction: Class must be defined
 W WarsawD2JNI: registerCallback failed: -38
 ```
 
-JNI 注册 `IFrameMasterCallback` 时没做 `AIBinder_associateClass`，
+根因：JNI 注册 `IFrameMasterCallback` 时没做 `AIBinder_associateClass`，
 回调注册不上 → 面板停在 `FrameMaster : UP (等待回调)`。
-
 **只影响面板的实时状态显示，不影响任何功能**（插帧/超分都在正常工作）。
+
+**v3 起已修**：`warsaw_d2_jni.cpp` 与 `d2ctl.cpp` 都补上了 `AIBinder_associateClass()`，
+`-38` 清零。本仓库静态验证：v3 / v4 / v5 三代 `libwarsaw_d2_jni.so` 的 sha256
+完全相同（`0d11bc29…`），且都含这些符号：
+
+```
+AIBinder_associateClass
+AIBinder_Class_define
+AIBinder_markVintfStability
+AIBinder_associateClass failed for %s
+registerCallback failed: %d
+Connected to %s and registered VINTF callback
+```
+
+`d2ctl` 也是从 v3（`621810b2…`，18,440 B）起就含 `AIBinder_associateClass`（2 处），
+v4/v5（`6d27971c…`，20,176 B）保持。
 
 对比 binder 描述符也能看出问题：
 
@@ -153,7 +205,17 @@ ERROR: invoke_str("InvokeID:53") transact failed: -38
 `featureId`：`0`=GAMEHDR、`2`=VIDEOMEMC、`3`=GAMEMEMC
 `targetFps`：`60 / 90 / 120 / 144 / 165`
 
-## App 界面坐标（1280×2772）
+## App 界面坐标（1280×2772）— ⚠️ 仅适用 v1/v2 旧界面
+
+> **v5 已换成纯原生 Material Design 3 界面，下表的按钮一个都不存在了。**
+> 静态校验：v3/v4 的 `classes.dex` 里 `应用当前 D2 设置` / `一键直通关闭` / `刷新芯片状态`
+> 各命中 1 次，v5 里**全部 0 命中**；v5 新增 `启用独显增强`、`m3_bg` / `m3_card` / `m3_card_inactive`。
+>
+> v5 结构（`D2ControlActivity`）：顶部 `Switch mMainSwitch` 总开关卡片
+> 「启用独显增强」 → 卡片式分组（动态插帧 / AI 超分含 GEX 子项 / 游戏 HDR）
+> → **点选即时生效，没有「应用」按钮** → 已安装应用选择器 → 硬件状态摘要卡片。
+>
+> 在 v5 上操作前请重新 `uiautomator dump` 取当前坐标。
 
 **必须用 `uiautomator dump` 拿，别手估**——手估的坐标在锁屏/布局变化后全失效：
 
@@ -225,8 +287,58 @@ com.android.settings.action.IA_SETTINGS
    adb shell settings put system screen_off_timeout 30000
    ```
 
-## 想要「回调已接管」怎么办
+## 想要「回调已接管」怎么办（v3 已完成）
 
-需要改 `libwarsaw_d2_jni.so`：在注册 callback 前对 Binder 对象做
+做法是在注册 callback 前对 Binder 对象做
 `AIBinder_associateClass(binder, <IFrameMasterCallback.Stub.TransactionCode>)`。
-这是 App 侧的实现缺陷，与 HAL / 硬件无关。
+
+**v3 已实现**，v5 已包含。验证方式（静态）：
+
+```bash
+unzip -o -q WarsawD2Control.apk lib/arm64-v8a/libwarsaw_d2_jni.so -d /tmp/x
+strings -a /tmp/x/lib/arm64-v8a/libwarsaw_d2_jni.so | grep AIBinder_associateClass
+```
+
+动态复测（v5 上）：
+
+```bash
+adb logcat -b all -c
+# 打开 D2 控制台
+adb logcat -d -b all | grep -E 'WarsawD2JNI|registerCallback|等待回调|回调已接管'
+# 期望：没有 registerCallback failed: -38
+```
+
+---
+
+## 息屏双击亮屏（DT2W）
+
+走的是小米的触摸 HAL，跟 D2 无关：
+
+| 项 | 值 |
+|---|---|
+| 服务 | `vendor.xiaomi.hw.touchfeature.ITouchFeature/default` |
+| 事务码 | `tx=9` → `setModeValue(touchId, mode, value)`；`tx=1` → `getModeCurValue` |
+| 本功能参数 | `setModeValue(0, 14, 1)`（`mode 14 = Touch_Doubletap_Mode`，`touchId 0 = TOUCH_ID_DEFAULT`） |
+| 驱动侧 | `goodix_core.ko` 上报 `KEY_WAKEUP=143` |
+| SELinux | `system_app` 域原厂策略已放行，无需额外规则 |
+
+**一个显示偏差陷阱**：`getModeCurValue` 读回的是驱动缓存里的初值，
+可能出现「设置返回成功、实测双击能亮，但诊断面板显示关」的情况 —— 属纯显示问题，
+以实际双击行为为准。
+
+App 侧实现（`TouchFeatureClient`，v5 dex 反编译）：
+
+```java
+private static final int TX_SET_MODE_VALUE = 9;
+public  static final int MODE_DOUBLETAP = 14;
+public  static final int TOUCH_ID_DEFAULT = 0;
+
+public static boolean setDoubleTap(boolean z) {
+    return setModeValue(0, 14, z ? 1 : 0);
+}
+public static boolean getDoubleTap() {
+    return getModeCurValue(0, 14);
+}
+```
+
+在 `D2ControlActivity` 里作为「屏幕唤醒手势」卡片暴露给用户。

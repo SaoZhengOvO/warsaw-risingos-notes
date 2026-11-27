@@ -127,6 +127,62 @@ avbtool make_vbmeta_image \
 > 37 个描述符（chain 重复两遍）。要么只 include，要么手工构造描述符列表。
 > 详见 [avb-descriptors.md](avb-descriptors.md)。
 
+#### 4.4.1 但只 include 原厂 vbmeta 也不够：`vbmeta_system` 那条 chain 的公钥必须换掉
+
+原厂 `vbmeta.img` 的 3 条 chain 声明的是：
+
+| chain | loc | 原厂声明的公钥 |
+|---|---|---|
+| `boot` | 3 | `de5be2a5…`（原厂） |
+| `recovery` | 1 | `de5be2a5…`（原厂） |
+| `vbmeta_system` | 2 | `de5be2a5…`（原厂） |
+
+但我们的 `vbmeta_system.img` 是用 **`testkey.pem`（`2597c218…`）** 重签的。
+直接 include 会留下 `vbmeta_system(loc 2) → de5be2a5…` 这条**指向错公钥的 chain**，
+`tools/avb_selfcheck.py` 的 chain 公钥对账会直接报 FAIL
+（bootloader 侧因为解锁态下 `ERROR_PUBLIC_KEY_REJECTED` 可继续，不一定当场炸，
+但校验就不自洽了，属于不该留的隐患）。
+
+正确做法：**保留其余 33 条原厂描述符，只把 `vbmeta_system`（loc 2）那条 chain
+的公钥换成 `testkey.pem`**。`avbtool` 没有「覆盖某一条描述符」的命令行参数，
+所以要用脚本构造（本仓库实际出包用的就是这个思路）：
+
+```python
+# 关键：avbtool 必须用 spec_from_loader 加载（spec_from_file_location 对无 .py 后缀返回 None）
+import importlib.util, importlib.machinery, sys
+loader = importlib.machinery.SourceFileLoader("avbtool", "/usr/bin/avbtool")
+spec = importlib.util.spec_from_loader("avbtool", loader)
+avb = importlib.util.module_from_spec(spec); sys.modules["avbtool"] = avb
+spec.loader.exec_module(avb)
+
+t = avb.Avb()
+stock = t._parse_image(avb.ImageHandler("<原厂 vbmeta.img>", read_only=True))[2]
+
+keep = [d for d in stock if not isinstance(d, avb.AvbChainPartitionDescriptor)]  # 去掉原厂 3 条 chain
+
+def chain(name, loc, keyfile):
+    d = avb.AvbChainPartitionDescriptor()
+    d.partition_name = name
+    d.rollback_index_location = loc
+    d.public_key = avb.read_file(keyfile)
+    return d
+
+descs = keep + [
+    chain("boot",          3, "/tmp/stock.avbpubkey"),   # 原厂 boot
+    chain("recovery",      1, "/tmp/stock.avbpubkey"),   # 原厂 recovery
+    chain("vbmeta_system", 2, "/tmp/testkey.avbpubkey"), # ← 换成我们的
+]
+
+# 第 20 个位置参数 = required_libavb_version_minor，传 0 才得到 1.0
+blob = t._generate_vbmeta_blob(
+    "SHA256_RSA4096", "testkey.pem", None, descs,
+    False, False, 0, 0, 0, {}, None, None, None, None, None, None,
+    "avbtool 1.4.0", "", 0)
+open("vbmeta.img", "wb").write(blob)
+```
+
+然后跑 `avb_inspect.py` 确认 34 条无重复 chain、`avb_selfcheck.py` 确认三条 chain 公钥全对。
+
 ### 4.5 刷前必跑
 
 ```bash

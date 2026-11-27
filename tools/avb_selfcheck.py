@@ -28,17 +28,28 @@ import os
 import sys
 
 AVBTOOL_CANDIDATES = ["/usr/bin/avbtool", "/usr/local/bin/avbtool"]
+
+# AOSP 源码树里的位置（构建环境常用）：external/avb/avbtool.py
+AVBTOOL_ENV = "AVBTOOL"
 OK, BAD = "OK  ", "FAIL"
 
 
 def load_avbtool(path=None):
+    if path is None:
+        path = os.environ.get(AVBTOOL_ENV) or None
     if path is None:
         for c in AVBTOOL_CANDIDATES:
             if os.path.exists(c):
                 path = c
                 break
     if path is None:
-        sys.exit("找不到 avbtool（Fedora: dnf install android-tools）")
+        sys.exit(
+            "找不到 avbtool。安装（Fedora: dnf install android-tools）"
+            "或用 --avbtool / $AVBTOOL 指定路径（AOSP: external/avb/avbtool.py）"
+        )
+    if not os.path.isfile(path):
+        sys.exit(f"avbtool 路径不存在或不是文件: {path}")
+
     loader = importlib.machinery.SourceFileLoader("avbtool", path)
     spec = importlib.util.spec_from_loader("avbtool", loader)
     mod = importlib.util.module_from_spec(spec)
@@ -138,12 +149,17 @@ def main():
     ap.add_argument("--vbmeta-system", help="chained vbmeta_system.img")
     ap.add_argument("--images", default=".", help="镜像所在目录（默认当前目录）")
     ap.add_argument("--only", help="只检查这些分区，逗号分隔")
+    ap.add_argument(
+        "--avbtool",
+        default=None,
+        help="avbtool 路径（默认查 $AVBTOOL 与 /usr/bin/avbtool）",
+    )
     args = ap.parse_args()
 
     if not args.vbmeta and not args.vbmeta_system:
         sys.exit("至少给一个 --vbmeta 或 --vbmeta-system")
 
-    avb = load_avbtool()
+    avb = load_avbtool(args.avbtool)
     only = set(x.strip() for x in args.only.split(",")) if args.only else None
     results = []      # (OK/BAD, 分区名, 说明)
     skipped = []

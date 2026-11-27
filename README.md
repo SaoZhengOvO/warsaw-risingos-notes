@@ -22,7 +22,7 @@ Redmi K100 / K90 Ultra（代号 **`warsaw`**，型号 M786BC，SM8750）上跑�
 | D2（Novatek NT72336）到底怎么控 | [`docs/d2-engine.md`](docs/d2-engine.md) |
 | 刷机全流程与红线 | [`docs/flashing.md`](docs/flashing.md) |
 | 构建流程：哪些镜像必须用原厂、哪些自己重签 | [`docs/build.md`](docs/build.md) |
-| 走过的 11 条死路 | [`docs/dead-ends.md`](docs/dead-ends.md) |
+| 走过的 13 条死路 + 2 个方法论陷阱 | [`docs/dead-ends.md`](docs/dead-ends.md) |
 | 自己验一遍镜像 | [`tools/`](tools/) |
 
 ---
@@ -50,12 +50,24 @@ sys.boot_completed       1
 - [x] D2 插帧：60→120（ratio 2）、30→120（ratio 4）、视频 30→120、视频 24→60
 - [x] D2 AI 超分（LDSR）
 - [x] 息屏双击亮屏（dt2w）
+- [x] 顶层 `vbmeta` 34 描述符 / `vbmeta_system` flags 0 / libavb 1.0，链式签名自洽（`avb_inspect` + `avb_selfcheck` 全过）
+- [x] D2 控制 App 在 v3 起已修复回调注册（见下「修复溯源」）
 
-待办 / 已知问题：
+**关于 v1/v2 时期的三个缺陷——已在 v3 修复，v5 已包含，待实机复测寄存器确认：**
 
-- [ ] D2 的 GEX 游戏超分：App 选中模式后 `GEX(0x0)` / `GEXMode(0x0)` 未下发（App 侧缺陷）
-- [ ] 游戏 HDR（SDR2HDR）：开关 `checked=true` 但 `SDR2HDR(0x0)` 未下发（App 侧缺陷）
-- [ ] `FrameMaster` 面板显示「等待回调」而非「回调已接管」，因 JNI 未做 `AIBinder_associateClass`
+| 缺陷（v1/v2 现象） | 根因 | 修复版本 |
+|---|---|---|
+| GEX 游戏超分不下发（`GEX(0x0)`） | HAL 认的是 `Category:1,MEMC:0,LDSR:0,GEX:1,GEXMode:<1..10>`（内部 `GEXMode << 25` 映射到 `ASICScene.xml` 的 `0x02000000..0x14000000`）；v1/v2 传的 `SceneID:` 被 HAL 忽略 | v3 |
+| 游戏 HDR 不下发（`SDR2HDR(0x0)`） | 纯 AOSP 没有 HyperOS DisplayFeature 推 `notifyNitsBrightnessArray`，`libframemaster.so` 内部 `gamehdr not ready` 门控会拦截 `IFrameMaster` 路径 | v3（改直走 `IVisdisplaysrv` 双路：`InvokeID:36` + `InvokeID:45`） |
+| `FrameMaster` 面板「等待回调」/ `-38` | JNI 注册 `IFrameMasterCallback` 时未做 `AIBinder_associateClass` | v3 |
+
+二进制证据（本仓库静态验证）：v3/v4/v5 三代 `libwarsaw_d2_jni.so` 的 sha256 完全相同（`0d11bc29…`），且都含 `AIBinder_associateClass`、`AIBinder_Class_define`、`registerCallback failed: %d`；`d2ctl` 从 v3（`621810b2…`）起也含 `AIBinder_associateClass`，并用 `InvokeID:36, Category:0,…` 而非早期猜测的 `InvokeID:49/48/53`；三代 `classes.dex` 都含 `Category:1,MEMC:0,LDSR:0,GEX:1,GEXMode:` 与 `LightPlus:1,LightPlusMode:1,SDR2HDR:1,SDR2HDRMode:1`。
+
+> ⚠️ 上面三条**不是当前缺陷**。README 早前把它们列成待办，是拿 v1/v2 时期的 logcat 证据误判。要确认 v5 真的下发成功，仍需在 v5 上复测 `handleSetParameters(397)` 里是否出现 `GEX(0x1)` / `SDR2HDR(0x1)`、以及 `registerCallback` 是否不再报 `-38`。
+
+其余待办：
+
+- [ ] v5 实机复测：GEX / SDR2HDR 是否真的下发 `0x1`，`FrameMaster` 面板是否显示「回调已接管」
 - [ ] SIM 卡 / RIL / VoLTE 未实测
 - [ ] FOD（屏下指纹）、快充未实测
 
@@ -109,6 +121,16 @@ python3 tools/bootimg_info.py boot.img
 ```
 
 三个脚本都**只读**，不改文件，不依赖第三方库（只用 `avbtool` + 标准库）。
+
+`avb_inspect.py` / `avb_selfcheck.py` 支持 `--avbtool <path>` 或 `$AVBTOOL` 指定 avbtool，
+方便在 AOSP 构建环境里直接指向 `external/avb/avbtool.py`（默认查 `/usr/bin/avbtool`）。
+
+```bash
+# AOSP 构建环境
+AVBTOOL=$ANDROID_BUILD_TOP/external/avb/avbtool.py python3 tools/avb_inspect.py dist/vbmeta.img
+python3 tools/avb_selfcheck.py --avbtool $ANDROID_BUILD_TOP/external/avb/avbtool.py \
+    --vbmeta dist/vbmeta.img --vbmeta-system dist/vbmeta_system.img --images dist
+```
 
 ---
 

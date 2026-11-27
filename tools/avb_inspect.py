@@ -25,20 +25,34 @@ import sys
 
 AVBTOOL_CANDIDATES = ["/usr/bin/avbtool", "/usr/local/bin/avbtool"]
 
+# AOSP 源码树里的位置（构建环境常用）：external/avb/avbtool.py
+AVBTOOL_ENV = "AVBTOOL"
+
 
 def load_avbtool(path=None):
     """加载 avbtool 为模块。
 
+    查找顺序：显式参数 → $AVBTOOL → 常见系统路径。
+    AOSP 构建环境里可以直接 `AVBTOOL=$ANDROID_BUILD_TOP/external/avb/avbtool.py`。
+
     注意：importlib.util.spec_from_file_location 对无 .py 后缀的文件会返回 None，
     必须用 spec_from_loader + SourceFileLoader。
     """
+    if path is None:
+        path = os.environ.get(AVBTOOL_ENV) or None
     if path is None:
         for c in AVBTOOL_CANDIDATES:
             if os.path.exists(c):
                 path = c
                 break
     if path is None:
-        sys.exit("找不到 avbtool，请先安装（Fedora: dnf install android-tools）")
+        sys.exit(
+            "找不到 avbtool。安装（Fedora: dnf install android-tools）"
+            "或用 --avbtool / $AVBTOOL 指定路径（AOSP: external/avb/avbtool.py）"
+        )
+
+    if not os.path.isfile(path):
+        sys.exit(f"avbtool 路径不存在或不是文件: {path}")
 
     loader = importlib.machinery.SourceFileLoader("avbtool", path)
     spec = importlib.util.spec_from_loader("avbtool", loader)
@@ -232,9 +246,14 @@ def main():
     ap = argparse.ArgumentParser(description="AVB 镜像结构体检（只读）")
     ap.add_argument("images", nargs="+", help="要检查的镜像路径")
     ap.add_argument("--json", action="store_true", help="输出 JSON")
+    ap.add_argument(
+        "--avbtool",
+        default=None,
+        help="avbtool 路径（默认查 $AVBTOOL 与 /usr/bin/avbtool）",
+    )
     args = ap.parse_args()
 
-    avb = load_avbtool()
+    avb = load_avbtool(args.avbtool)
     results = [describe(avb, p) for p in args.images]
 
     if args.json:
