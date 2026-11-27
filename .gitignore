@@ -1,0 +1,24 @@
+# 镜像与二进制不进仓库（GB 级，且可由构建流程重现）
+*.img
+*.bin
+*.zip
+*.tgz
+*.tar.gz
+
+# 构建产物
+out/
+dist/
+build/
+
+# 本地临时物
+*.log
+*.tmp
+__pycache__/
+*.pyc
+
+# 密钥与凭据 —— 永远不要提交
+*.pem
+*.pk8
+*.avbpubkey
+.env
+*.token
