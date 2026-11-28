@@ -53,10 +53,10 @@ dist/RisingOS-9-261126-CORE-COMMUNITY-warsaw-public-test-key-UNTESTED/
 | `vendor_boot.img` | 100,663,296 | `4c84bf52…` （原厂 stock） |
 | `dtbo.img` | 18,874,368 | `a0464465…` （原厂 stock） |
 | `vbmeta.img` | 12,288 | `9d9237f5…` |
-| `vbmeta_system.img` | 4,096 | `ec2fe524…` |
+| `vbmeta_system.img` | 4,096 | `993381a3…` （挖孔屏适配版） |
 | `system.img` | 541,450,240 | `42aadd84…` |
 | `system_ext.img` | 794,624,000 | `b7a91e18…` |
-| `product.img` | 1,089,757,184 | `40e6f070…` |
+| `product.img` | 1,089,757,184 | `f3ff89eb…` （挖孔屏适配版） |
 
 > **注意**：`boot` / `init_boot` / `vendor_boot` / `dtbo` 四件是**原厂 stock 的副本**，
 > sha256 与官方 `OS4.0.8.0.XHPCNXM` 包里的完全一致。这是刻意为之——
