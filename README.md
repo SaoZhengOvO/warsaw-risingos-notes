@@ -21,6 +21,7 @@ Redmi K100 / K90 Ultra（代号 **`warsaw`**，型号 M786BC，SM8750）上跑�
 | 为什么顶层 vbmeta 必须保留原厂 34 个描述符 | [`docs/avb-descriptors.md`](docs/avb-descriptors.md) |
 | D2（Novatek NT72336）到底怎么控 | [`docs/d2-engine.md`](docs/d2-engine.md) |
 | 相机适配、0设备根因与录像死锁修复 | [`docs/camera.md`](docs/camera.md) |
+| 音频音量调节修复与通话无声根因 | [`docs/audio.md`](docs/audio.md) |
 | 刷机全流程与红线 | [`docs/flashing.md`](docs/flashing.md) |
 | 构建流程：哪些镜像必须用原厂、哪些自己重签 | [`docs/build.md`](docs/build.md) |
 | 走过的 13 条死路 + 2 个方法论陷阱 | [`docs/dead-ends.md`](docs/dead-ends.md) |
@@ -57,6 +58,7 @@ sys.boot_completed       1
 - [x] `FrameMaster` 面板显示 `UP (回调已接管)`，`registerCallback failed` 计数为 0
 - [x] 挖孔屏适配（`product.img` + `vbmeta_system.img`）
 - [x] 相机全功能可用（7 设备枚举全能力、主摄超广角平滑变焦、前摄自拍、前后摄录像及拍照↔录像无缝切换无死锁、修复 `effectButton` 闪退，详见 [`docs/camera.md`](docs/camera.md)）
+- [x] 媒体音量调节正常（AOSP 音量曲线与 `ro.config.media_vol_steps=15` 对齐，修复 1% 即最大音量问题，详见 [`docs/audio.md`](docs/audio.md)）
 
 **v1/v2 时期的三个缺陷 —— v3 已修，v5 真机实测确认生效：**
 
