@@ -25,6 +25,7 @@ Redmi K100 / K90 Ultra（代号 **`warsaw`**，型号 M786BC，SM8750）上跑�
 | SIM 通话/短信（Qualcomm IMS 上层栈移植） | [`docs/ims.md`](docs/ims.md) |
 | 挖孔屏 / AOD / 指纹图标 / 锁图标 | [`docs/display.md`](docs/display.md) |
 | KernelSU 模块 `warsaw_ims` 全貌与回滚 | [`docs/module.md`](docs/module.md) |
+| **KSU 妥协清单 / 技术债（改系统前必读）** | [`docs/ksu-compromises.md`](docs/ksu-compromises.md) |
 | 刷机全流程与红线 | [`docs/flashing.md`](docs/flashing.md) |
 | 构建流程：哪些镜像必须用原厂、哪些自己重签 | [`docs/build.md`](docs/build.md) |
 | 走过的死路 + 方法论陷阱（含 `wrap.` / bind wrapper / 独立进程注册服务） | [`docs/dead-ends.md`](docs/dead-ends.md) |
@@ -110,6 +111,50 @@ sys.boot_completed       1
       机制未验证过，现有描述只是推测，见 [`docs/d2-engine.md`](docs/d2-engine.md)
 - [ ] 已知显示偏差：`TouchFeature: UP (双击亮屏=关)` 但双击实际可用 —— 面板状态不可信，
       原因与实测见 [`docs/d2-engine.md`](docs/d2-engine.md)
+
+### 待改造：从「KSU 打补丁」转向「直接改系统」
+
+> 完整分析（每一项的现状 / 为什么妥协 / 正确做法 / 风险）见
+> [`docs/ksu-compromises.md`](docs/ksu-compromises.md)。
+
+以下每条都是**当前靠运行期补丁工作、而不是系统级修复**的项，改造时逐项清理：
+
+- [ ] **`audioserver` 跑在 `u:r:ksu:s0`（root 域）**，不是 `u:r:audioserver:s0`。
+      违反最小权限；`init.svc.audioserver` 状态与实际进程不一致；`audioserver.rc` 的
+      `on property:init.svc.audioserver=stopped/running` 联动失效。
+      正解：编译带 `registerInterface` 加载块的 `audioserver` 进 `system.img`
+- [ ] **`system_ext` 靠 overlayfs 叠 10 MB IMS 文件**（4 APK + 22 so + 46 jar），
+      每次开机 `cp -a` + `chcon -R`，占 `/data` 且比 erofs 慢；且只能新增不能替换。
+      正解：扩容 `system_ext.img` 后直接放进去
+- [ ] **音量修复是「降级换可用」**：bind AOSP 版 XML 覆盖 MIUI 版，
+      丢了 4 个私有 `AUDIO_USAGE_*`（蓝牙 SCO、通信类通知）与 18 个私有
+      `DEVICE_CATEGORY_*`（USB ×12、USB_CE ×2、HEADSET_CE ×2、两个 SPATIALIZER_CE）的专属音量曲线。
+      正解：只删非法项、保留 MIUI 其余策略，做成修好版 XML 再 bind（或重打 `odm.img`，**需重新授权**）
+- [ ] **AOD 靠三层 overlayfs**（mi_ext → 我们的 → bind 回 `/product/overlay`），排查困难。
+      正解：RRO 直接打进 `product.img` 的 `/product/overlay/`（与挖孔屏统一）
+- [ ] **相机 `ro.vendor.qti.va_aosp.support=1` 是纯内存态**，重启即失效；`camfix` 脚本未验证。
+      正解：写进 `product/build.prop`（需验证 property context），但这仍只是骗 HAL 走 AOSP 路径
+- [ ] **锁图标方向异常未解决且 KSU 层无解**（RRO 改装 8 候选全无效，预装 plumpy 却生效）。
+      正解：直接改 `SystemUIGoogle.apk` 内资源（重打 `system_ext.img`），或先做 `LD_PRELOAD` 注入 SystemUI 诊断
+- [ ] **调试属性残留**：`persist.vendor.camera.logstate` / `persist.vendor.camlog.*` = 2147483647，
+      camx 每次开机开满日志。正解：`resetprop --delete`（无需改镜像）
+- [ ] **两个常驻轮询守护**：`audio_keepalive.sh` 15 s、`fod_keepalive.sh` 3 s。
+      正解：FOD 默认值写进 touch 驱动初始化；音频见第一项
+- [ ] **模块与 KernelSU 强绑定**（`ksud sepolicy apply` 的 magiskpolicy 语法、`/data/adb/ksu/bin/resetprop`）。
+      正解：sepolicy 改 `*.cil` 进分区 `etc/selinux/`，属性进 `build.prop`，shim 编进 `audioserver`
+- [ ] **`vbmeta` 链半残**：`vbmeta_system` 换自建 key（`c6425aee…`），顶层保持原厂靠
+      `allow_verification_error` 容忍。正解：顶层也换自建 key 让链内部自洽（或全线禁 AVB）
+
+### 待办：自适应刷新率下限
+
+- [ ] **自适应刷新率最低只有 60fps** —— `supportedRefreshRates = [165, 144, 120, 60]` 四个离散档。
+      AOSP `RefreshRateSelector` 只能选面板上报的 `DisplayMode`，选不到列表外的档位。
+      **第一步（零成本）**：查 VRR range 是否已上报 ——
+      `dumpsys SurfaceFlinger | grep -iE "vrr|vsyncPeriod|minFrameRate|maxFrameRate|frameRateRange"`、
+      `cat /vendor/etc/displayconfig/display_id_0.xml`。
+      若无上报，则 60Hz 是 AOSP 框架下这块面板的物理下限。
+      另两条路：往 `dtbo.img` 的 DSI panel 节点加低刷新率 mode（中等风险，仍只是多一个离散档）；
+      移植小米 `displayfeature` HAL + 编译改过的 `SurfaceFlinger`（ROM 级，模块做不到）
 
 ---
 
