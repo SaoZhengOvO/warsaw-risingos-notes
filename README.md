@@ -59,6 +59,10 @@ sys.boot_completed       1
 - [x] 挖孔屏适配（`product.img` + `vbmeta_system.img`）
 - [x] 相机全功能可用（7 设备枚举全能力、主摄超广角平滑变焦、前摄自拍、前后摄录像及拍照↔录像无缝切换无死锁、修复 `effectButton` 闪退，详见 [`docs/camera.md`](docs/camera.md)）
 - [x] 媒体音量调节正常（AOSP 音量曲线与 `ro.config.media_vol_steps=15` 对齐，修复 1% 即最大音量问题，详见 [`docs/audio.md`](docs/audio.md)）
+- [x] 通话音频通路（`telephony_rx -> earpiece` / `built_in_mic -> telephony_tx`）已建立；**通话无声待修**：
+      原厂 `audioserver` 会 `dlopen` + `registerInterface` 注册 `IHalAdapterVendorExtension/default`，
+      RisingOS 两端都缺（`audioserver` 删了加载器，`libaudiohal` 只做惰性 `waitForService`），
+      导致 `vsid` / `call_state` 被静默丢弃。根因与修复路径见 [`docs/audio.md`](docs/audio.md)
 
 **v1/v2 时期的三个缺陷 —— v3 已修，v5 真机实测确认生效：**
 
@@ -73,10 +77,17 @@ sys.boot_completed       1
 > ⚠️ 上面三条**不是当前缺陷**。早前把它们列成待办，是拿 v1/v2 时期的 logcat 证据误判。
 > v5 真机复测（2026-11-26）已确认全部生效，实测方法与原始 log 见 [`docs/d2-engine.md`](docs/d2-engine.md)。
 
-其余待办：
+后续补齐（已修复项见上）：
 
-- [ ] SIM 卡 / RIL / VoLTE 未实测
-- [ ] FOD（屏下指纹）、快充未实测
+- [x] SIM 卡 / RIL / VoLTE —— 原厂 Qualcomm IMS 上层栈（`org.codeaurora.ims` 三件套 + native 库 + 46 个 framework jar）
+      已移植并以 KernelSU 模块固化；Enforcing 下 `mImsMmTelRegistrationState=2`、
+      `mMmTelCapabilities=[Voice:true Video:true SMS:true]`、VoLTE 实测 ACTIVE + HD
+- [x] 短信收发 —— 7 组实测通过；唯一失败是「联通 → 移动 10086」被对端 3GPP `networkErrorCode=21`
+      拒绝（联通不向移动特服号转发），非设备问题
+- [x] FOD（屏下指纹）—— 两个闸门是 `locksettings get-disabled=true` 与
+      `Touch_Fod_Enable`（ITouchFeature mode 10）未打开；修好后 `dumpsys fingerprint`
+      为 `accept:5 / reject:1 / acquire:18 / lockout:0`，指纹已录入并可用
+- [ ] 快充未实测
 - [ ] **待查**：在控制台这个静态界面上开 GEX/HDR 会出现花屏（关掉总开关即恢复）。
       机制未验证过，现有描述只是推测，见 [`docs/d2-engine.md`](docs/d2-engine.md)
 - [ ] 已知显示偏差：`TouchFeature: UP (双击亮屏=关)` 但双击实际可用 —— 面板状态不可信，
