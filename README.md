@@ -21,10 +21,13 @@ Redmi K100 / K90 Ultra（代号 **`warsaw`**，型号 M786BC，SM8750）上跑�
 | 为什么顶层 vbmeta 必须保留原厂 34 个描述符 | [`docs/avb-descriptors.md`](docs/avb-descriptors.md) |
 | D2（Novatek NT72336）到底怎么控 | [`docs/d2-engine.md`](docs/d2-engine.md) |
 | 相机适配、0设备根因与录像死锁修复 | [`docs/camera.md`](docs/camera.md) |
-| 音频音量调节修复与通话无声根因 | [`docs/audio.md`](docs/audio.md) |
+| 音量分级 + 通话无声（含 `LD_PRELOAD` 注册 shim） | [`docs/audio.md`](docs/audio.md) |
+| SIM 通话/短信（Qualcomm IMS 上层栈移植） | [`docs/ims.md`](docs/ims.md) |
+| 挖孔屏 / AOD / 指纹图标 / 锁图标 | [`docs/display.md`](docs/display.md) |
+| KernelSU 模块 `warsaw_ims` 全貌与回滚 | [`docs/module.md`](docs/module.md) |
 | 刷机全流程与红线 | [`docs/flashing.md`](docs/flashing.md) |
 | 构建流程：哪些镜像必须用原厂、哪些自己重签 | [`docs/build.md`](docs/build.md) |
-| 走过的 13 条死路 + 2 个方法论陷阱 | [`docs/dead-ends.md`](docs/dead-ends.md) |
+| 走过的死路 + 方法论陷阱（含 `wrap.` / bind wrapper / 独立进程注册服务） | [`docs/dead-ends.md`](docs/dead-ends.md) |
 | 自己验一遍镜像 | [`tools/`](tools/) |
 
 ---
@@ -59,10 +62,12 @@ sys.boot_completed       1
 - [x] 挖孔屏适配（`product.img` + `vbmeta_system.img`）
 - [x] 相机全功能可用（7 设备枚举全能力、主摄超广角平滑变焦、前摄自拍、前后摄录像及拍照↔录像无缝切换无死锁、修复 `effectButton` 闪退，详见 [`docs/camera.md`](docs/camera.md)）
 - [x] 媒体音量调节正常（AOSP 音量曲线与 `ro.config.media_vol_steps=15` 对齐，修复 1% 即最大音量问题，详见 [`docs/audio.md`](docs/audio.md)）
-- [x] 通话音频通路（`telephony_rx -> earpiece` / `built_in_mic -> telephony_tx`）已建立；**通话无声待修**：
-      原厂 `audioserver` 会 `dlopen` + `registerInterface` 注册 `IHalAdapterVendorExtension/default`，
-      RisingOS 两端都缺（`audioserver` 删了加载器，`libaudiohal` 只做惰性 `waitForService`），
-      导致 `vsid` / `call_state` 被静默丢弃。根因与修复路径见 [`docs/audio.md`](docs/audio.md)
+- [x] 通话有声 —— 根因是「加载逻辑被切成两半」：原厂 `audioserver` 会 `dlopen` + 调用
+      `registerInterface()` 注册 `IHalAdapterVendorExtension/default`，RisingOS 的 `audioserver`
+      删了这段，而 `libaudiohal` 又只做惰性 `waitForService`，两边都不做 → `vsid` / `call_state`
+      被静默丢弃。修复：手写 67 KB aarch64 shim（`libdshreg2.so`）在 `.init_array` 里做
+      `dlopen`+`dlsym`+调用+置属性，用 `LD_PRELOAD` 注入 `audioserver`，配 watchdog 保活。
+      详见 [`docs/audio.md`](docs/audio.md)
 
 **v1/v2 时期的三个缺陷 —— v3 已修，v5 真机实测确认生效：**
 
@@ -87,7 +92,20 @@ sys.boot_completed       1
 - [x] FOD（屏下指纹）—— 两个闸门是 `locksettings get-disabled=true` 与
       `Touch_Fod_Enable`（ITouchFeature mode 10）未打开；修好后 `dumpsys fingerprint`
       为 `accept:5 / reject:1 / acquire:18 / lockout:0`，指纹已录入并可用
+- [x] AOD（息屏显示）—— `framework-res` 的 `config_dozeComponent` 被上游清空、
+      `config_dozeAlwaysOnDisplayAvailable=false`，导致 `getDozeComponent()` 返回 null。
+      动态 RRO 修不了（`system_server` 提前缓存 framework 资源），必须用**静态** RRO 并在
+      `post-fs-data` 阶段叠一层 overlayfs 到 `/product/overlay`。见 [`docs/display.md`](docs/display.md)
+- [x] 居中挖孔屏 —— 资源值与 erofs 重打包三条铁律见 [`docs/display.md`](docs/display.md)
+- [x] UDFPS 指纹图标尺寸 —— `udfps_icon_size` 的值是 **float 6000**（不是 6000dp），
+      代码用 `Resources.getFloat()` 读它，6000 px 的图标塞进 158 px 的圆 → 只露左上角形成楔形。
+      RRO 必须写成 `type="dimen" format="float"`，写成 `40dp` 会让 SystemUI 无限崩溃
 - [ ] 快充未实测
+- [ ] **待查**：锁屏 device entry 图标方向异常（「锁」看起来上下颠倒，指纹图标亦然）。
+      已排除图标包、SystemUI/framework 的 `ic_lock*`（RRO 换成纯色块后锁定态零标记色）、
+      Compose `Icons.Filled.Lock`（`getLock` 零调用点）、自定义 Drawable、显示旋转。
+      代码与 RRO 互相矛盾，推断它在运行期拿了另一份 `Resources`。全部取证见
+      [`docs/display.md`](docs/display.md)
 - [ ] **待查**：在控制台这个静态界面上开 GEX/HDR 会出现花屏（关掉总开关即恢复）。
       机制未验证过，现有描述只是推测，见 [`docs/d2-engine.md`](docs/d2-engine.md)
 - [ ] 已知显示偏差：`TouchFeature: UP (双击亮屏=关)` 但双击实际可用 —— 面板状态不可信，

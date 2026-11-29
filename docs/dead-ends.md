@@ -334,3 +334,131 @@ fastboot getvar slot-unbootable:a    # 必须变成 no
 adb shell cat /proc/uptime      # 23801.84 秒 = 6.61 小时
 # 和当前时间一减，就是真实启动时刻
 ```
+
+---
+
+# 音频部分的三条死路（2026-11-29）
+
+## 14. `wrap.<service>` 属性 ❌
+
+Magisk 支持用一个属性去改某个 service 的启动命令行：
+
+```bash
+setprop wrap.audioserver "LD_PRELOAD=/data/adb/modules/warsaw_ims/files/libdshreg.so"
+stop audioserver; setprop ctl.start audioserver
+```
+
+**KernelSU 不做这个 init patch。** `strings /system/bin/init | grep -c "^wrap\."` = **0**（只有无关的 `wrappedkey`）。
+
+实测：`getprop wrap.audioserver` 回读正确，但 `cat /proc/<pid>/cmdline` 仍是裸的
+`/system/bin/audioserver`，`ps -A -o PID,PPID,NAME` 显示 PPID=1 直连 init，服务不出现。
+
+## 15. 独立 helper 进程替 audioserver 注册服务 ❌
+
+思路：既然注册只需要调一次 `registerInterface()`，那就让一个常驻进程去注册，
+`audioserver` 的 `waitForService` 自然能查到。
+
+```
+setsid env LD_PRELOAD=.../libdshreg.so /system/bin/toybox sleep 999999 &
+```
+
+**`registerInterface` 返回成功，`service list` 也看不到这个服务。**
+
+原因：binder 服务的作用域是**进程 + SELinux 域**。在 `u:r:ksu:s0` 注册的对象，
+`u:r:audioserver:s0` 的 `AServiceManager_waitForService` 取不到。
+
+> 之前 `LD_PRELOAD=... toybox sleep 8` 那次能看到 `89 .../default`，是**同一时刻同域**的假象，
+> 进程一退出服务就没了。
+
+**⇒ 只能在 `audioserver` 自己的进程里注册。**
+
+## 16. bind 一个 wrapper 到 `/system/bin/audioserver` ❌
+
+既然不能用 `wrap.`，那把手写的 wrapper（改 envp 后 `execve` 真实二进制）bind 上去行不行？
+
+不行，卡在两层：
+
+**第一层：标签。** init 直接拒绝启动：
+
+```
+E init: Could not start service: File /system/bin/audioserver
+  (labeled "u:object_r:adb_data_file:s0") has incorrect label
+  or no domain transition from u:r:init:s0 to another SELinux domain defined.
+```
+
+`chcon u:object_r:audioserver_exec:s0` 之后变成：
+
+```
+E init: cannot execv('/system/bin/audioserver') ... Permission denied
+I init: Service 'audioserver' (pid 25610) exited with status 127
+```
+
+**第二层（真正的墙）：mount namespace。** init 跑在**根 mount namespace**，
+看不到 shell 后面挂的 overlay/bind。即使 `setenforce 0` 也一样 127 —— 那是 `ENOENT`，不是 `EACCES`。
+
+而且 `/system/bin` 是只读挂载，**无法在目录里新增 `audioserver.real`**：
+
+```bash
+mount --bind <module>/audioserver.real /system/bin/audioserver.real
+# → mount: No such file or directory
+```
+
+**⇒ 唯一的活路是让 init 照常启动原生 audioserver，再由模块把它 stop 掉、用自己的
+`LD_PRELOAD` 版本替换（`audio_keepalive.sh` 干的就是这件事）。**
+
+---
+
+# 一个 overlayfs 反模式（2026-11-29）
+
+## 17. 直接往 upperdir 写文件 ❌
+
+```bash
+cp libaudiohalvendorextn.so /data/system/warsaw_ims_ovl/lib64/up/
+```
+
+`ls /system_ext/lib64` 能列出这个名字，但：
+
+```
+stat: No such file or directory
+ls -la: -?????????  ? ? ? ?   libaudiohalvendorextn.so
+su -c 'head -c 1 /system_ext/lib64/libaudiohalvendorextn.so'
+  → ead: /system_ext/lib64/libau...     ← 输出的是错误文本本身
+```
+
+**正确做法：通过已挂载的 overlay 路径创建。**
+
+```bash
+rm -f <upperdir>/f
+cp <src> /system_ext/lib64/f       # rc=0，stat -c %s 正常
+chcon u:object_r:system_lib_file:s0 /system_ext/lib64/f
+```
+
+模块 `post-fs-data.sh` 是「先 `cp -a` 到 upperdir、再 `mount -t overlay`」，
+在挂载之前就把内容准备好，所以不受影响。
+
+---
+
+# 音频：一个必须同时成立的不变式（2026-11-29）
+
+## 18. `ro.audio.ihaladaptervendorextension_enabled=1` 但服务不存在 ❌
+
+这不是「死路」，是**陷阱**：两个条件必须同时成立，否则 `audioserver` 会**每 500 ms 崩一次**。
+
+```
+I servicemanager: Caller(pid=22303,uid=1041,sid=u:r:audioserver:s0) Since
+  'android.media.audio.IHalAdapterVendorExtension/default' could not be found
+  trying to start it as a lazy AIDL service...
+E AS.AudioService: AudioService.onAudioServerDied
+```
+
+期间 `service list | grep media.audio_policy` **完全消失**（audioserver 还没注册完 policy service 就死）。
+
+**恢复**（注意 `setprop` 对 `ro.*` 无效，必须 `resetprop`）：
+
+```bash
+resetprop ro.audio.ihaladaptervendorextension_enabled 0
+setprop ctl.stop audioserver; setprop ctl.start audioserver
+```
+
+**预防**：shim 的 `.init_array` 里必须先 `dlopen` + `registerInterface()` + **然后**才
+`__system_property_set(..., "1")`。属性天然滞后于服务注册，就不会有这个窗口。
