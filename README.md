@@ -56,7 +56,7 @@ sys.boot_completed       1
 - [x] D2 游戏 HDR 下发 `SDR2HDR(0x1)` `SDR2HDRMode(0x1)`
 - [x] `FrameMaster` 面板显示 `UP (回调已接管)`，`registerCallback failed` 计数为 0
 - [x] 挖孔屏适配（`product.img` + `vbmeta_system.img`）
-- [x] 相机全功能可用（7 设备枚举全能力、主摄超广角平滑变���、前摄自拍、前后摄流畅录像保存无死锁，详见 [`docs/camera.md`](docs/camera.md)）
+- [x] 相机全功能可用（7 设备枚举全能力、主摄超广角平滑变焦、前摄自拍、前后摄录像及拍照↔录像无缝切换无死锁、修复 `effectButton` 闪退，详见 [`docs/camera.md`](docs/camera.md)）
 
 **v1/v2 时期的三个缺陷 —— v3 已修，v5 真机实测确认生效：**
 
