@@ -97,13 +97,45 @@ system.prop
 
 ---
 
-### A5. 修补后的 `ims.apk`（含桩 dex）无备份
+### A5. 修补后的 **`qti-telephony-utils.jar`** 无备份（★订正：不是 `ims.apk`）
 
-**现状**：设备上 `/system_ext/priv-app/ims/ims.apk` 是**被改过的**（`class_defs` 14 → 15，
-多了 `TelephonyBaseUtilsStub`）。宿主机搜索 800–1000 KB 的 APK → 零命中。
+**2026-11-29 实测订正**：以前这里写「修补后的 `ims.apk`（`class_defs` 14→15）无备份」，**判断是错的**。
 
-**要做**：`adb pull /system_ext/priv-app/ims/ims.apk` 备份 + 记录 sha256。
-（同时保留 stock 原件 `/tmp/stsysext/priv-app/ims/ims.apk`，它是 914,699 B。）
+三份 `ims.apk` 逐字节对比：
+
+```
+/tmp/stsysext/priv-app/ims/ims.apk                              914,699  14b9fa06…
+/data/adb/modules/warsaw_ims/files/priv-app/ims/ims.apk         914,699  14b9fa06…
+设备 /system_ext/priv-app/ims/ims.apk                            914,699  14b9fa06…
+→ 完全相同，class_defs 都是 540
+```
+
+真正的差异在 framework jar：
+
+```
+/system_ext/framework/qti-telephony-utils.jar     原厂 49,490  →  设备 49,879  (+389 B)  ← 桩在这里
+/system_ext/framework/qti-telephony-common.jar    原厂 1,109,106 → 设备 1,109,106 (无变化)
+/system_ext/priv-app/ims/ims.apk                  原厂 914,699  →  设备 914,699  (无变化)
+```
+
+**桩的完整定义**（`dexdump -d` 实测，`classes.dex` 49,504 B）：
+
+```
+Class descriptor : 'Landroid/telephony/TelephonyBaseUtilsStub;'
+Access flags     : 0x0001 (PUBLIC)
+Superclass       : 'Ljava/lang/Object;'
+Direct methods:
+  #0  isMiuiRom  ()Z  PUBLIC STATIC
+      002df8: 1200  |0000: const/4 v0, #int 0
+      002e0a: 0f00  |0001: return v0
+```
+
+只有一个静态方法，恒返回 `false`。4 处调用都是「只有 MIUI 才做某动作」，返回 `false` = 走标准
+Qualcomm 分支。
+
+**已备份**（2026-11-29 19:21）：
+- `module/payload/qti-telephony-utils.patched.jar`（49,879 B，`c148e220f1a64a79…`）
+- `module/payload/STUB-CLASS-REBUILD.md`（反汇编 + 重建方法，`mkclass.py` 丢了也能重造）
 
 ---
 
@@ -270,7 +302,7 @@ system.prop
 1. **A1 / A2**：`adb pull` 两个模块的全部 payload + 记录标签 + 生成校验和
 2. **A3**：重建 `fc_prod2.txt` 并**进仓库**
 3. **A4**：重写 `mkclass.py` 进仓库
-4. **A5**：备份修补后的 `ims.apk`
+4. **A5**：备份修补后的 `qti-telephony-utils.jar`（★不是 `ims.apk`）
 5. **A6**：消除 `imsmod/` 与 `device_snapshot/` 的双份歧义
 
 ### 下一轮设备连接时做

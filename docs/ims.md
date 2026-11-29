@@ -97,9 +97,38 @@ shared-library 的 classloader 是**兄弟关系**，必须靠 `dependency` 建�
 d8 --min-api 37 --output merged <orig_classes.dex> Stub.class
 ```
 
-直接把新类合并进现有 dex（`class_defs` 从 14 变 15），**无需 javac / smali**。
+直接把新类合并进现有 dex，**无需 javac / smali**。
 
 4 处调用点的语义都是「只有 MIUI 才做某动作」，返回 `false` 是正确降级。
+
+#### ★桩到底装在哪个文件里（2026-11-29 实测订正）
+
+**不是 `ims.apk`，是 `qti-telephony-utils.jar`。**
+
+```
+/system_ext/framework/qti-telephony-utils.jar     原厂 49,490  →  设备 49,879  (+389 B)  ← 桩在这
+/system_ext/framework/qti-telephony-common.jar    原厂 1,109,106 → 设备 1,109,106 (无变化)
+/system_ext/priv-app/ims/ims.apk                  原厂 914,699  →  设备 914,699  (逐字节相同)
+```
+
+三份 `ims.apk`（stock / 模块内 / 设备上）sha256 全是 `14b9fa06004e5431…`，`class_defs` 都是 **540**。
+
+桩的实际形态（`dexdump -d`，`classes.dex` 49,504 B）：
+
+```
+Class descriptor : 'Landroid/telephony/TelephonyBaseUtilsStub;'
+Access flags     : 0x0001 (PUBLIC)
+Superclass       : 'Ljava/lang/Object;'
+Direct methods:
+  #0  isMiuiRom  ()Z  PUBLIC STATIC
+      002df8: 1200  |0000: const/4 v0, #int 0
+      002e0a: 0f00  |0001: return v0
+source_file_idx : -1 (unknown)
+DEX version 039
+```
+
+备份：`module/payload/qti-telephony-utils.patched.jar`（49,879 B，sha256 `c148e220f1a64a79…`）
+重建说明：`module/payload/STUB-CLASS-REBUILD.md`
 
 ### 炸点 4：`UnsatisfiedLinkError: libbinder.so not found in namespace product-clns-11`
 

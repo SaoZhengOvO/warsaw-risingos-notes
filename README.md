@@ -23,6 +23,7 @@ Redmi K100 / K90 Ultra（代号 **`warsaw`**，型号 M786BC，SM8750）上跑�
 | 相机适配、0设备根因与录像死锁修复 | [`docs/camera.md`](docs/camera.md) |
 | 音量分级 + 通话无声（含 `LD_PRELOAD` 注册 shim） | [`docs/audio.md`](docs/audio.md) |
 | SIM 通话/短信（Qualcomm IMS 上层栈移植） | [`docs/ims.md`](docs/ims.md) |
+| MIUI 私有类 `TelephonyBaseUtilsStub` 桩（★桩在 `qti-telephony-utils.jar`） | [`docs/stub-class-rebuild.md`](docs/stub-class-rebuild.md) |
 | 挖孔屏 / AOD / 指纹图标 / 锁图标 | [`docs/display.md`](docs/display.md) |
 | KernelSU 模块 `warsaw_ims` 全貌与回滚 | [`docs/module.md`](docs/module.md) |
 | **KSU 妥协清单 / 技术债（改系统前必读）** | [`docs/ksu-compromises.md`](docs/ksu-compromises.md) |
@@ -158,7 +159,7 @@ sys.boot_completed       1
 - [ ] **A3 重打 `product.img` 的 `fc_prod2.txt` 已随 tmpfs 丢失** —— 拿不到会重演两次 bootloop
       （标签抹成 `unlabeled_t` → init exit 127 → kernel panic）。**必须进仓库**
 - [ ] **A4 桩类工具 `mkclass.py` 已丢失** —— 重打 `system_ext.img` 放 IMS 时必须重造桩 dex，工具没了
-- [ ] **A5 修补后的 `ims.apk`（含桩 dex，class_defs 14→15）无备份**
+- [x] **A5 修补后的 `qti-telephony-utils.jar`**（★订正：桩不在 `ims.apk` 里）—— 已备份到 NAS `module/payload/`
 - [ ] **A6 `imsmod/` 与 `device_snapshot/` 双份脚本不一致** —— `post-fs-data.sh` 5,344 vs 7,032、
       `service.sh` 1,667 vs 2,346、`uninstall.sh` 950 vs 989；照旧的那份改会漏掉 AOD 段
 
