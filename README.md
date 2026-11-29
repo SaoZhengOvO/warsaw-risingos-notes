@@ -26,6 +26,7 @@ Redmi K100 / K90 Ultra（代号 **`warsaw`**，型号 M786BC，SM8750）上跑�
 | 挖孔屏 / AOD / 指纹图标 / 锁图标 | [`docs/display.md`](docs/display.md) |
 | KernelSU 模块 `warsaw_ims` 全貌与回滚 | [`docs/module.md`](docs/module.md) |
 | **KSU 妥协清单 / 技术债（改系统前必读）** | [`docs/ksu-compromises.md`](docs/ksu-compromises.md) |
+| **待办全表 / 备份缺口 / 功能盲区（★先读这个）** | [`docs/open-issues.md`](docs/open-issues.md) |
 | 刷机全流程与红线 | [`docs/flashing.md`](docs/flashing.md) |
 | 构建流程：哪些镜像必须用原厂、哪些自己重签 | [`docs/build.md`](docs/build.md) |
 | 走过的死路 + 方法论陷阱（含 `wrap.` / bind wrapper / 独立进程注册服务） | [`docs/dead-ends.md`](docs/dead-ends.md) |
@@ -144,6 +145,52 @@ sys.boot_completed       1
       正解：sepolicy 改 `*.cil` 进分区 `etc/selinux/`，属性进 `build.prop`，shim 编进 `audioserver`
 - [ ] **`vbmeta` 链半残**：`vbmeta_system` 换自建 key（`c6425aee…`），顶层保持原厂靠
       `allow_verification_error` 容忍。正解：顶层也换自建 key 让链内部自洽（或全线禁 AVB）
+
+### ★ 立刻做：备份缺口（不做会丢东西）
+
+> 完整清单（含命令、后果、优先级）见 [`docs/open-issues.md`](docs/open-issues.md) A 节。
+
+- [ ] **A1 模块 payload 零备份** —— `/data/adb/modules/warsaw_ims/files/` 约 10 MB
+      （22 个 .so + 46 个 jar + 15 个 xml + 4 个 APK），宿主机 `imsmod/files/` **只有 1 个 audio xml**。
+      丢 = IMS（通话/短信/VoLTE）全没，要重走四个炸点
+- [ ] **A2 `warsaw-camera-fix` 模块宿主机零备份** —— `find . -iname "*camxoverridesettings*"` 零命中。
+      丢 = 相机回 0 设备
+- [ ] **A3 重打 `product.img` 的 `fc_prod2.txt` 已随 tmpfs 丢失** —— 拿不到会重演两次 bootloop
+      （标签抹成 `unlabeled_t` → init exit 127 → kernel panic）。**必须进仓库**
+- [ ] **A4 桩类工具 `mkclass.py` 已丢失** —— 重打 `system_ext.img` 放 IMS 时必须重造桩 dex，工具没了
+- [ ] **A5 修补后的 `ims.apk`（含桩 dex，class_defs 14→15）无备份**
+- [ ] **A6 `imsmod/` 与 `device_snapshot/` 双份脚本不一致** —— `post-fs-data.sh` 5,344 vs 7,032、
+      `service.sh` 1,667 vs 2,346、`uninstall.sh` 950 vs 989；照旧的那份改会漏掉 AOD 段
+
+### 待办：紧急呼叫能力（安全底线）
+
+- [ ] **从未验证紧急呼叫（110/120/119）** —— IMS 移植后 eCall 路径是否可用完全未知。
+      下一轮先做「不真拨」的能力检查：`TelephonyManager` 的 emergency 号码列表 +
+      `mMmTelCapabilities` 的 EMERGENCY 位
+
+### 待办：功能盲区（完整表见 open-issues.md B 节）
+
+- [ ] 通信：VoWiFi、双卡双 VoLTE 同时注册、卡 2 IMS 实际通话、5G SA↔NSA 切换、
+      彩信/长短信/RCS、SIM 热插拔、飞行模式后 IMS 恢复、通话中切卡
+- [ ] 相机：**录像**（补丁上了但没测）、三颗摄像头逐一、前置/超广角/长焦切换、
+      第三方 App 调用（微信扫一扫）、相机+D2 同开
+- [ ] 硬件：**快充**、电池基线、温控、自动亮度曲线、振动、触控采样率、
+      **蓝牙耳机/车载/LDAC 通话音频**（音频 XML 改过，SCO 曲线可能受影响）、
+      **USB 外接声卡**（USB 曲线被换掉了）、NFC、GPS/北斗、WiFi 6E、OTG、双扬声器
+- [ ] 指纹支付场景（微信/支付宝）、人脸解锁
+- [ ] **DT2W 双击唤醒无判据**（用户说「都可以」，指纹修复后是否仍可用未知）
+- [ ] **`camfix` 脚本重启后是否生效从未验证**
+
+### 待办：结构风险（open-issues.md D 节）
+
+- [ ] **D2 模块无 ROM 版本门控** —— RisingOS 出 OTA 后模块照跑可能挂。
+      应在 `post-fs-data.sh` 开头校验 `ro.rising.build.version`，不符则跳过
+- [ ] **D3 回滚演练从未做过** —— `uninstall.sh` 从未真机执行；「删模块后系统能否正常启动」未知
+- [ ] **D4 只对 user 0 验证过** —— 多用户/工作资料/访客模式下 RRO 范围、IMS `-u`、指纹、AOD 全未知
+- [ ] **D5 `mi_product` / `mi_ext` 挂载自检** —— 原厂 `super` 里的这两个被 overlay 使用，
+      应有开机自检确认其正常挂载
+- [ ] **D6 设备 RTC 每次开机从 2026-11-26 附近重来** —— 所有「按时间 grep logcat」的判据都不可靠。
+      要么查清原因，要么在文档里明确「必须 `logcat -c` 后顺序读」
 
 ### 待办：自适应刷新率下限
 
